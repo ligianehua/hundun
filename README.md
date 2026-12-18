@@ -21,7 +21,8 @@
 | `assets/source/` | 发布会资料：12 期封面、48 本书封、追问之书、小馄饨 |
 | `storyboard/` | **53 张横屏关键帧**（`clean/` 无字参考，`text/` 与成片一致）、联系表、`subs/旁白字幕.srt`、`subs/屏幕文字.srt`，索引见 [`storyboard/README.md`](storyboard/README.md) |
 | `film/astra.py` | Astra 重拍包：25 个生成镜头的首帧 / 尾帧（原素材第 0 帧 / 末帧）、中文提示词、生成时长与回填流程 → `storyboard/astra/` |
-| `storyboard/astra/` | **Astra 重拍包**：`首帧/`、`尾帧/`、[`提示词.md`](storyboard/astra/提示词.md)、`prompts.json`；生成后按文件名放进一个文件夹，`bash film/render.sh 文件夹` 重出整片 |
+| `film/astra_check.py` | 回收检查（`film/astra.py --check 文件夹 [--fix]`）：时长、帧率、画幅、文件名、首帧一致性；S08 / S11 卡点按亮度曲线自动对齐，补救参数写进 `timing.json` |
+| `storyboard/astra/` | **Astra 重拍包**：`首帧/`、`尾帧/`、[`提示词.md`](storyboard/astra/提示词.md)、`批量.csv`、`prompts.json`；生成后按文件名放进一个文件夹，`bash film/render.sh 文件夹` 重出整片 |
 | `docs/01_素材记忆.md` | 2 小时 25 分钟直播录音稿、28 页发布会资料消化后的事实底稿 |
 | `docs/02_竞品拆解.md` | 已发布共创视频的拆解 |
 | `docs/03_导演手册_v1.md` | **成片版导演手册**：逐段结构、声音暗扣、视觉系统、取舍 |

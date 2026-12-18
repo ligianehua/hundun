@@ -232,6 +232,9 @@ class Reader:
     def __init__(self, path):
         self.cap = cv2.VideoCapture(path)
         self.n = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        fps = self.cap.get(cv2.CAP_PROP_FPS)
+        # 素材自己的帧率：可灵出的是 24 fps，别的工具可能是 25 / 30 fps，按秒取帧才不会让卡点漂
+        self.fps = fps if fps and 1 <= fps <= 240 else FPS
         self.pos = -1
         self.cache = {}
 
@@ -269,7 +272,7 @@ def src_image(name, s=0.0):
     if name not in READERS:
         READERS[name] = Reader(p)
     r = READERS[name]
-    fi = s * FPS
+    fi = s * r.fps
     i0 = int(math.floor(fi))
     w = fi - i0
     a = r.frame(i0)
@@ -1041,10 +1044,30 @@ def render_frame(t):
 
 
 # ----------------------------------------------------------------------------- 渲染调度
+def apply_timing(plates, verbose=False):
+    """素材文件夹里的 timing.json 覆盖时间线上这几镜的 src_in / speed（film/astra.py --check --fix 生成）。
+    只改从素材第几秒起用、按什么倍速，不动成片时间码，所以配乐、旁白、卡点不受影响。"""
+    p = os.path.join(plates, 'timing.json')
+    if not os.path.exists(p):
+        return {}
+    ov = json.load(open(p, encoding='utf-8'))
+    by_id = {s['id']: s for s in TL.SHOTS}
+    for sid, o in ov.items():
+        if sid.startswith('_') or sid not in by_id:
+            continue
+        for k in ('src_in', 'speed'):
+            if k in o:
+                by_id[sid][k] = float(o[k])
+        if verbose:
+            print(f"  timing.json: {sid} src_in={by_id[sid].get('src_in', 0):.3f} speed={by_id[sid].get('speed', 1.0):.3f}")
+    return ov
+
+
 def init_worker(plates):
     global SUBS, SW
-    if plates:
+    if plates and plates not in PLATE_DIRS:
         PLATE_DIRS.insert(0, plates)
+        apply_timing(plates)
     SUBS = build_subs()
     SW = strobe_switches()
 
@@ -1075,6 +1098,9 @@ def main():
     ap.add_argument('--out', default=os.path.join(ROOT, 'build', 'video.mp4'))
     ap.add_argument('--segdir', default=os.path.join(ROOT, 'build', 'seg'))
     a = ap.parse_args()
+    if a.plates:
+        a.plates = os.path.abspath(a.plates)
+        apply_timing(a.plates, verbose=True)
     os.makedirs(os.path.join(ROOT, 'build', 'frames'), exist_ok=True)
     if a.stills:
         init_worker(a.plates)

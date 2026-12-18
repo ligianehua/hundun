@@ -3,13 +3,14 @@
 """
 Astra 重拍包：25 个需要生成的镜头（13 个主镜头 + 12 幅名画），每镜给首帧、可选尾帧、中文提示词、时长要求。
 
-  python3 film/astra.py          # → storyboard/astra/（首帧/ 尾帧/ 提示词.md prompts.json 首帧总览.jpg）
+  python3 film/astra.py                          # → storyboard/astra/（首帧/ 尾帧/ 提示词.md 批量.csv prompts.json 首帧总览.jpg）
+  python3 film/astra.py --check 文件夹 [--fix]     # 回收检查，见 film/astra_check.py
 
 首帧 = 原素材第 0 帧（未调色、无黑边、无字），也就是当初图生视频用的那张定帧。
 Astra 出的片子按“文件名”一栏命名、放进同一个文件夹，`bash film/render.sh 那个文件夹` 即可重出整片：
 调色、遮幅、字幕、大字、程序生成镜头、配乐、音效、卡点全部自动套上；没换的镜头沿用 assets/plates。
 """
-import os, sys, json, math
+import os, sys, json, math, csv, argparse
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -169,6 +170,19 @@ def gen_plan(need):
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--check', metavar='DIR', help='检查重拍回来的片子')
+    ap.add_argument('--fix', action='store_true', help='把补救参数写进 DIR/timing.json')
+    ap.add_argument('--cue', action='append', default=[], metavar='S08=4.2', help='手动指定卡点在素材里的秒数')
+    a = ap.parse_args()
+    if a.check:
+        import astra_check
+        manual = {k: float(v) for k, v in (c.split('=') for c in a.cue)}
+        sys.exit(1 if astra_check.run(a.check, a.fix, manual) else 0)
+    build()
+
+
+def build():
     os.makedirs(os.path.join(OUT, '首帧'), exist_ok=True)
     os.makedirs(os.path.join(OUT, '尾帧'), exist_ok=True)
     items = []
@@ -219,6 +233,7 @@ def main():
     json.dump(dict(negative=NEG, shots=items, procedural=[dict(shot=a, name=b, note=c) for a, b, c in PROC_NOTE]),
               open(os.path.join(OUT, 'prompts.json'), 'w'), ensure_ascii=False, indent=1)
     write_md(items)
+    write_csv(items)
     overview(items)
     print('→', OUT, len(items), 'shots')
 
@@ -228,9 +243,9 @@ def write_md(items):
          '## 怎么用', '',
          '1. 每镜上传“首帧”图，贴中文提示词，按“建议生成”的时长出片。Astra 支持首尾帧就把“尾帧”也传上，有负面提示词栏就填下面的通用负面词。',
          '2. 每镜出 2–3 条，挑动作最稳、手和脸没变形、画面里没冒出假文字的一条。',
-         '3. 按“文件名”一栏重命名（如 `v_ink.mp4`、`p06.mp4`），全部放进同一个文件夹，例如 `astra_plates/`。只换几镜也行，没换的自动沿用原素材。',
-         '4. 运行 `bash film/render.sh astra_plates` 重出整片：调色、2.39:1 遮幅、字幕、大字、题签、程序生成镜头、配乐、音效、卡点全部自动套上。第一次跑先执行 `bash tools/setup_models.sh` 下载字体。',
-         '5. 卡点没对上不用重生成：改 `film/timeline.py` 里这一镜的 `src_in`（从素材第几秒开始用）或 `speed`（倍速）。素材比需要的短，最后会停在最后一帧。', '',
+         '3. 按“文件名”一栏重命名（如 `v_ink.mp4`、`p06.mp4`），全部放进同一个文件夹，例如 `astra_plates/`。只换几镜也行，没换的自动沿用原素材。批量操作可以用 [`批量.csv`](批量.csv)，一行一镜。',
+         '4. 运行 `bash film/render.sh astra_plates` 重出整片：先自动检查（时长、帧率、画幅、文件名、首帧是否对得上），S08 熄灯、S11 炸开两处卡点自动对齐，片子不够长自动算倍速，写进 `astra_plates/timing.json`；然后调色、2.39:1 遮幅、字幕、大字、题签、程序生成镜头、配乐、音效全部自动套上。输出 `release/混沌·人类的追问_1080p_astra_plates.mp4`，不覆盖原成片。第一次跑先执行 `bash tools/setup_models.sh` 下载字体。',
+         '5. 看 `astra_plates/_检查/总览.jpg` 核对每镜的起点、卡点、终点。卡点自动没找到就手动指定：`python3 film/astra.py --check astra_plates --fix --cue S08=4.2`（素材里事件发生的秒数）；也可以直接改 `timing.json` 里的 `src_in` / `speed`，改完删掉 `_auto` 那一行，就不会再被覆盖。', '',
          '首帧是原素材的第 0 帧：未调色、无黑边、无字，也就是当初图生视频用的那张定帧。不要拿 `storyboard/clean/` 的关键帧当首帧，那些带了调色和黑边，重出片时会被再调一次色。', '',
          '提示词由当初在可灵上实际出过片的英文原词改写而来（英文原词见制作脚本第 10 节），还没在 Astra 上实测。', '',
          f'**通用负面词**（Astra 有负面提示词栏就填）：{NEG}', '',
@@ -250,6 +265,17 @@ def write_md(items):
     for a, b, c in PROC_NOTE:
         L.append(f'| {a} | {b} | {c} |')
     open(os.path.join(OUT, '提示词.md'), 'w', encoding='utf-8').write('\n'.join(L) + '\n')
+
+
+def write_csv(items):
+    """批量表：Excel / 表格软件直接打开（UTF-8 带 BOM），按行复制进 Astra。"""
+    with open(os.path.join(OUT, '批量.csv'), 'w', encoding='utf-8-sig', newline='') as f:
+        w = csv.writer(f)
+        w.writerow(['序号', '镜号', '出片文件名', '首帧', '尾帧（可选）', '生成时长（秒）', '至少要（秒）', '提示词', '负面提示词', '注意'])
+        for k, it in enumerate(items, 1):
+            gen = '不建议生成' if it['skip'] else it['gen_sec']
+            note = '；'.join(x for x in (it['note'], it['adjust']) if x)
+            w.writerow([k, it['shot'], it['file'], it['first'], it['last'], gen, it['need_sec'], it['prompt'], NEG, note])
 
 
 def overview(items):
