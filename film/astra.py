@@ -5,12 +5,13 @@ Astra 重拍包：25 个需要生成的镜头（13 个主镜头 + 12 幅名画�
 
   python3 film/astra.py                          # → storyboard/astra/（首帧/ 尾帧/ 提示词.md 批量.csv prompts.json 首帧总览.jpg）
   python3 film/astra.py --check 文件夹 [--fix]     # 回收检查，见 film/astra_check.py
+  python3 film/astra.py --pack astra_pack.zip     # 打成交给 Astra 的压缩包（包内全英文文件名，Windows 解压不乱码）
 
 首帧 = 原素材第 0 帧（未调色、无黑边、无字），也就是当初图生视频用的那张定帧。
 Astra 出的片子按“文件名”一栏命名、放进同一个文件夹，`bash film/render.sh 那个文件夹` 即可重出整片：
 调色、遮幅、字幕、大字、程序生成镜头、配乐、音效、卡点全部自动套上；没换的镜头沿用 assets/plates。
 """
-import os, sys, json, math, csv, argparse
+import os, sys, json, math, csv, argparse, zipfile
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -174,7 +175,11 @@ def main():
     ap.add_argument('--check', metavar='DIR', help='检查重拍回来的片子')
     ap.add_argument('--fix', action='store_true', help='把补救参数写进 DIR/timing.json')
     ap.add_argument('--cue', action='append', default=[], metavar='S08=4.2', help='手动指定卡点在素材里的秒数')
+    ap.add_argument('--pack', metavar='ZIP', help='打包 storyboard/astra/ 交给 Astra')
     a = ap.parse_args()
+    if a.pack:
+        pack(a.pack)
+        return
     if a.check:
         import astra_check
         manual = {k: float(v) for k, v in (c.split('=') for c in a.cue)}
@@ -265,6 +270,36 @@ def write_md(items):
     for a, b, c in PROC_NOTE:
         L.append(f'| {a} | {b} | {c} |')
     open(os.path.join(OUT, '提示词.md'), 'w', encoding='utf-8').write('\n'.join(L) + '\n')
+
+
+# 压缩包里一律用英文文件名：Linux/Mac 打的包里中文名到了 Windows 自带解压常被当成 GBK 读成乱码，甚至整个文件丢掉。
+# 表格和文档的内容仍是中文，只把里面提到的路径换成包内的英文路径。
+PACK_RENAME = [('首帧总览.jpg', 'overview.jpg'), ('_首帧.jpg', '.jpg'), ('_尾帧.jpg', '.jpg'),
+               ('首帧/', 'first_frames/'), ('尾帧/', 'last_frames/'),
+               ('批量.csv', 'batch.csv'), ('提示词.md', 'prompts.md'), ('给Astra的指令.md', '00_instructions.md')]
+
+
+def pack_name(rel):
+    for a, b in PACK_RENAME:
+        rel = rel.replace(a, b)
+    return rel
+
+
+def pack(zpath):
+    items = json.load(open(os.path.join(OUT, 'prompts.json'), encoding='utf-8'))['shots']
+    texts = ['给Astra的指令.md', '批量.csv', '提示词.md']
+    imgs = ['首帧总览.jpg'] + [it['first'] for it in items] + [it['last'] for it in items if it['last']]
+    with zipfile.ZipFile(zpath, 'w', zipfile.ZIP_DEFLATED) as z:
+        for rel in texts:
+            enc = 'utf-8-sig' if rel.endswith('.csv') else 'utf-8'      # csv 带 BOM，Excel 才认得出中文
+            txt = pack_name(open(os.path.join(OUT, rel), encoding=enc).read())
+            z.writestr(pack_name(rel), txt.encode(enc))
+        for rel in imgs:
+            z.write(os.path.join(OUT, rel), pack_name(rel), compress_type=zipfile.ZIP_STORED)
+        names = z.namelist()
+    bad = [n for n in names if not n.isascii()]
+    assert not bad, bad
+    print('→', zpath, len(names), '个文件，全英文文件名')
 
 
 def write_csv(items):
