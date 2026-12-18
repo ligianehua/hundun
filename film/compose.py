@@ -744,6 +744,7 @@ def render_plate(shot, t, ctx):
     img = src_image(src, s)
     f, M = fit(img, z, cx, cy)
     ctx['M'] = M
+    ctx['src_wh'] = (img.shape[1], img.shape[0])
     out = grade(to_f(f), shot.get('grade'))
     if shot.get('fade_in'):
         out *= eio(lin(t, shot['t0'], shot['t0'] + shot['fade_in']))
@@ -873,8 +874,14 @@ def ov_painting(img, t, ctx):
         g = CACHE['grad']
     img *= 1 - g
     src = sh['src']
+    if 'M' in ctx:
+        # 下面的坐标量在原始定帧（2720×1536）上；换成别的尺寸的素材（比如 Astra 出的 1080p 视频）时按比例换算
+        sw, shh = ctx.get('src_wh', (2720, 1536))
+        Mr = ctx['M'].copy()
+        Mr[:, 0] *= sw / 2720.0
+        Mr[:, 1] *= shh / 1536.0
     if src == 'p04' and 'M' in ctx:          # 维特鲁威人：金色几何线描
-        M = ctx['M']
+        M = Mr
         pr = eio(lin(t, t0 + .1, t1 - .25))
         layer = np.zeros((H, W, 3), np.float32)
         cx, cy, r = 1375, 649, 464
@@ -894,7 +901,7 @@ def ov_painting(img, t, ctx):
         cv2.polylines(layer, [pts2.astype(np.int32)], False, (1.0, .8, .45), 2, cv2.LINE_AA)
         img += layer * .85 + cv2.GaussianBlur(layer, (0, 0), 5) * 1.2
     if src == 'p03' and 'M' in ctx:          # 气泵实验：烛光摇曳
-        M = ctx['M']
+        M = Mr
         x, y = (np.array([1397, 1060, 1.0]) @ M.T)
         fl = .75 + .25 * math.sin(t * 23) * math.sin(t * 7.3 + 1) + .08 * math.sin(t * 41)
         yy, xx = np.ogrid[0:H, 0:W]

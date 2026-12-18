@@ -4,7 +4,8 @@
 关键帧导出：从成片同一套合成器里按时间码取帧，每帧两版。
 
   text/   带字版：与成片逐帧一致（旁白字幕 + 屏幕大字 + 画作题签都在）
-  clean/  干净版：画面里零文字像素，用来当 Astra 的首帧；字留给后期叠
+  clean/  干净版：画面里零文字像素，当画面参考；已调色（前两幕带画幅黑边），不能当 Astra 首帧
+          （重拍用的首帧是原素材第 0 帧，见 film/astra.py → storyboard/astra/首帧/）
           · 不画旁白字幕、不画任何大字/题签/片尾署名、不画 50.00 s 的白闪
           · 程序生成的界面镜头（产品页、对话框、封面墙、年份倒带）只保留版面，文字层清空
           · 画面特效（维特鲁威人金线、气泵实验烛光、调色、光晕、暗角、颗粒、画幅黑边、片尾淡出）保留
@@ -12,6 +13,7 @@
   python3 film/keyframes.py                 # 全部关键帧 → storyboard/
   python3 film/keyframes.py --verify        # 另外把带字版和 release 成片同帧比 PSNR
   python3 film/keyframes.py --only K07,K30  # 只导几张
+  python3 film/keyframes.py --docs          # 不重新取帧，只用 keyframes.json 重出联系表和 README
 
 同时输出：storyboard/keyframes.json、每幕联系表 sheets/、字幕 subs/（旁白 SRT + 屏幕文字 SRT）。
 """
@@ -285,7 +287,7 @@ def contact_sheet(rows, path, title):
     fL = CP.font('sans', 'Medium', 26)
     fS = CP.font('sans', 'Regular', 20)
     d.text((gap + 4, 22), title, font=fT, fill=(236, 202, 135))
-    d.text((lab + gap, head - 38), '干净版（Astra 首帧）', font=fS, fill=(170, 165, 155))
+    d.text((lab + gap, head - 38), '干净版（无字参考）', font=fS, fill=(170, 165, 155))
     d.text((lab + tw + 2 * gap, head - 38), '带字版（= 成片）', font=fS, fill=(170, 165, 155))
     for i, r in enumerate(rows):
         y = head + gap + i * (th + gap)
@@ -305,7 +307,8 @@ def write_readme(rows):
     chk = (f'（与 release 成片同帧比对 PSNR {min(ps):.1f}–{max(ps):.1f} dB，差异只是 h264 压缩）' if ps else '')
     L = ['# 关键帧 · 横屏 16:9（53 帧）', '',
          '由 `film/keyframes.py` 从成片同一套合成器里按时间码导出：`python3 film/keyframes.py --verify`。', '',
-         '- `clean/` **干净版**：画面里零文字像素，当 Astra 首帧用；字幕和大字留给后期叠。',
+         '- `clean/` **干净版**：画面里零文字像素，当画面参考。它已经调过色（前两幕还带 2.39:1 黑边），**不要当 Astra 首帧**，'
+         '否则重出片时会再调一次色；重拍用的首帧在 [`astra/首帧/`](astra/提示词.md)（原素材第 0 帧，未调色、无黑边）。',
          f'- `text/` **带字版**：和成片逐帧一致{chk}。',
          '- `sheets/` 每幕一张联系表（左干净、右带字）。',
          '- `subs/旁白字幕.srt`：成片烧录的旁白字幕，时间码一致，可直接导入剪映 / Premiere。',
@@ -353,11 +356,24 @@ def psnr(a, b):
     return 99.0 if m == 0 else 10 * np.log10(255 ** 2 / m)
 
 
+def write_docs(rows):
+    for n, name, t0, t1 in ACTS:
+        rs = [r for r in rows if r['act'] == n]
+        contact_sheet(rs, os.path.join(OUT, 'sheets', f'第{n}幕_{name.replace(" → ", "-")}.jpg'),
+                      f'第{n}幕 · {name}    {t0:.2f}–{t1:.2f} s    {len(rs)} 帧')
+    write_readme(rows)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--verify', action='store_true')
     ap.add_argument('--only', default=None)
+    ap.add_argument('--docs', action='store_true', help='只用 keyframes.json 重出联系表和 README')
     a = ap.parse_args()
+    if a.docs:
+        rows = json.load(open(os.path.join(OUT, 'keyframes.json'), encoding='utf-8'))['keyframes']
+        write_docs(rows)
+        return
     CP.init_worker(None)
     for d in ('clean', 'text', 'sheets', 'subs'):
         os.makedirs(os.path.join(OUT, d), exist_ok=True)
@@ -390,11 +406,7 @@ def main():
     if only is None:
         json.dump(dict(fps=FPS, size=[CP.W, CP.H], keyframes=rows), open(os.path.join(OUT, 'keyframes.json'), 'w'),
                   ensure_ascii=False, indent=1)
-        for n, name, t0, t1 in ACTS:
-            rs = [r for r in rows if r['act'] == n]
-            contact_sheet(rs, os.path.join(OUT, 'sheets', f'第{n}幕_{name.replace(" → ", "-")}.jpg'),
-                          f'第{n}幕 · {name}    {t0:.2f}–{t1:.2f} s    {len(rs)} 帧')
-        write_readme(rows)
+        write_docs(rows)
         write_srt(os.path.join(OUT, 'subs', '旁白字幕.srt'), CP.SUBS)
         write_srt(os.path.join(OUT, 'subs', '屏幕文字.srt'), screen_text_events())
         print('→', OUT)
